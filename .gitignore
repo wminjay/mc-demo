@@ -1,0 +1,26 @@
+# dependencies
+node_modules/
+
+# Cloudflare / wrangler local state & secrets
+.wrangler/
+.dev.vars
+.env
+.env.*
+
+# local tool config & logs
+.claude/
+.playwright-mcp/
+*.log
+
+# screenshots / captures
+shot_*.png
+screenshot*.jpg
+screenshot*.png
+*.b64
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
