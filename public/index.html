@@ -116,12 +116,15 @@ const SEA = 18;
 
 const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, SAND = 4, WOOD = 5, LEAVES = 6,
       WATER = 7, PLANKS = 8, SNOW = 9, PINELEAF = 10,
-      TALLGRASS = 11, FLOWER_R = 12, FLOWER_Y = 13;
+      TALLGRASS = 11, FLOWER_R = 12, FLOWER_Y = 13,
+      // Build/decor blocks (added for the AI agent's creative palette)
+      BRICK = 14, WOOL = 15, GLOWSTONE = 16, COBBLE = 17, SMOOTH_STONE = 18, GLASS = 19;
 
 // tile indices in the procedural atlas
 const T_GRASS_TOP = 0, T_GRASS_SIDE = 1, T_DIRT = 2, T_STONE = 3, T_SAND = 4,
       T_BARK = 5, T_WOOD_TOP = 6, T_LEAVES = 7, T_PLANKS = 8, T_SNOW = 9,
-      T_TALLGRASS = 10, T_FLOWER_R = 11, T_FLOWER_Y = 12;
+      T_TALLGRASS = 10, T_FLOWER_R = 11, T_FLOWER_Y = 12,
+      T_BRICK = 13, T_WOOL = 14, T_GLOWSTONE = 15, T_COBBLE = 16, T_SMOOTH = 17, T_GLASS = 18;
 
 const BLOCKS = {
   [GRASS]:    { name: 'Grass',  top: T_GRASS_TOP, side: T_GRASS_SIDE, bottom: T_DIRT, chip: 0x6fbf44 },
@@ -133,7 +136,17 @@ const BLOCKS = {
   [PLANKS]:   { name: 'Planks', top: T_PLANKS, side: T_PLANKS, bottom: T_PLANKS, chip: 0xc09858 },
   [SNOW]:     { name: 'Snow',   top: T_SNOW, side: T_SNOW, bottom: T_SNOW, chip: 0xf0f5fa },
   [PINELEAF]: { name: 'Pine',   top: T_LEAVES, side: T_LEAVES, bottom: T_LEAVES, chip: 0x2f5236 },
+  // Build/decor blocks for the AI agent's palette
+  [BRICK]:      { name: 'Brick',      top: T_BRICK, side: T_BRICK, bottom: T_BRICK, chip: 0x9e4b3b },
+  [WOOL]:       { name: 'Wool',       top: T_WOOL, side: T_WOOL, bottom: T_WOOL, chip: 0xe9ecef },
+  [GLOWSTONE]:  { name: 'Glowstone',  top: T_GLOWSTONE, side: T_GLOWSTONE, bottom: T_GLOWSTONE, chip: 0xf6d765, light: true },
+  [COBBLE]:     { name: 'Cobble',     top: T_COBBLE, side: T_COBBLE, bottom: T_COBBLE, chip: 0x7f7f7f },
+  [SMOOTH_STONE]:{name: 'Smooth',     top: T_SMOOTH, side: T_SMOOTH, bottom: T_SMOOTH, chip: 0xa8a8a8 },
+  [GLASS]:      { name: 'Glass',      top: T_GLASS, side: T_GLASS, bottom: T_GLASS, chip: 0xc8e6f5, transparent: true },
 };
+// Blocks that render as translucent panes (keep all faces, never cull against
+// each other) — currently just glass. Water has its own separate pass.
+const TRANSPARENT_BLOCKS = new Set([GLASS]);
 const PLANT_TILE = { [TALLGRASS]: T_TALLGRASS, [FLOWER_R]: T_FLOWER_R, [FLOWER_Y]: T_FLOWER_Y };
 const ROD = 255; // hotbar item, not a placeable block
 const HOTBAR = [GRASS, DIRT, STONE, WOOD, PLANKS, ROD];
@@ -145,7 +158,15 @@ const idx = (x, y, z) => (y * WORLD + z) * WORLD + x;
 const inWorld = (x, y, z) => x >= 0 && x < WORLD && y >= 0 && y < HEIGHT && z >= 0 && z < WORLD;
 const getBlock = (x, y, z) => inWorld(x, y, z) ? voxels[idx(x, y, z)] : AIR;
 const setBlock = (x, y, z, v) => { if (inWorld(x, y, z)) voxels[idx(x, y, z)] = v; };
-const isSolid = (b) => b !== AIR && b !== WATER && b < TALLGRASS;
+// Plants (tall grass, flowers) are non-solid cross-rendered blocks. Everything
+// else that isn't air or water is solid — including the build blocks at id 14+.
+// Glass is solid for collision/raycast/placement but transparent for rendering
+// (handled separately in buildSolid / buildGlass).
+const PLANT_BLOCKS = new Set([TALLGRASS, FLOWER_R, FLOWER_Y]);
+const isSolid = (b) => b !== AIR && b !== WATER && !PLANT_BLOCKS.has(b);
+// Opaque for meshing purposes: solid blocks that aren't glass. Used to decide
+// face culling — a face is hidden only when the neighbour is opaque.
+const isOpaque = (b) => isSolid(b) && !TRANSPARENT_BLOCKS.has(b);
 
 // ---------- Noise ----------
 let seed = 1337;
@@ -281,8 +302,8 @@ function placePine(x, h, z) {
   setBlock(x, h + trunkH + 2, z, PINELEAF);
 }
 
-// ---------- Procedural texture atlas (16px tiles, 16 slots) ----------
-const TILE = 16, ATLAS_N = 16;
+// ---------- Procedural texture atlas (16px tiles, 32 slots) ----------
+const TILE = 16, ATLAS_N = 32;
 function makeAtlas() {
   const cv = document.createElement('canvas');
   cv.width = TILE * ATLAS_N; cv.height = TILE;
@@ -339,6 +360,35 @@ function makeAtlas() {
   };
   flower(T_FLOWER_R, 205, 50, 45, 90, 30, 25);
   flower(T_FLOWER_Y, 235, 205, 60, 160, 130, 30);
+
+  // --- Build/decor tiles ---
+  // Brick: running-bond pattern with mortar lines.
+  fillNoise(T_BRICK, 158, 75, 59, 0.06, (x, y) => {
+    const row = Math.floor(y / 4), off = row % 2 === 0 ? 0 : 4;
+    if (y % 4 === 3) return [200, 195, 185];          // horizontal mortar
+    if ((x + off) % 8 === 7) return [200, 195, 185];  // vertical mortar
+    return null;
+  });
+  // Wool: very low-noise off-white weave.
+  fillNoise(T_WOOL, 233, 236, 239, 0.025, (x, y) =>
+    (x % 2 === 0) ^ (y % 2 === 0) ? [222, 225, 228] : null);
+  // Glowstone: warm yellow with brighter speckles.
+  fillNoise(T_GLOWSTONE, 240, 210, 90, 0.10, (x, y, rn) =>
+    rn() < 0.18 ? [255, 245, 180] : (rn() < 0.10 ? [200, 165, 55] : null));
+  // Cobblestone: irregular chunks with dark gaps.
+  fillNoise(T_COBBLE, 122, 122, 126, 0.12, (x, y, rn) => {
+    const cell = (Math.floor(x / 4) * 7 + Math.floor(y / 4) * 13) % 5;
+    if (x % 4 === 3 || y % 4 === 3) return rn() < 0.5 ? [70, 70, 74] : null;
+    return cell < 2 ? [148, 148, 152] : null;
+  });
+  // Smooth stone: near-flat light grey.
+  fillNoise(T_SMOOTH, 168, 168, 172, 0.03);
+  // Glass: faint tint with a subtle border highlight (mostly transparent feel
+  // comes from the material; the tile itself is a pale tint with edges).
+  fillNoise(T_GLASS, 200, 230, 245, 0.02, (x, y) => {
+    if (x === 0 || y === 0 || x === 15 || y === 15) return [235, 248, 255]; // bright frame
+    return null;
+  });
 
   const tex = new THREE.CanvasTexture(cv);
   tex.magFilter = THREE.NearestFilter;
@@ -471,6 +521,14 @@ waterMat.onBeforeCompile = (sh) => {
   );
 };
 
+// Glass: translucent pane material. depthWrite=false so overlapping panes
+// render without z-fighting/ordering artifacts; DoubleSide so you see a pane
+// from inside a glass box too. opacity gives the frosted-glass feel.
+const glassMat = new THREE.MeshLambertMaterial({
+  map: atlas, vertexColors: true, transparent: true, opacity: 0.42,
+  side: THREE.DoubleSide, depthWrite: false,
+});
+
 // ---------- Chunk meshing: culled faces + per-vertex AO + atlas UVs ----------
 const FACES = [
   { dir: [ 1, 0, 0], corners: [[1,1,1],[1,0,1],[1,0,0],[1,1,0]], shade: 0.86 },
@@ -514,11 +572,13 @@ function buildSolid(cx, cz) {
     const x = cx * CHUNK + lx, z = cz * CHUNK + lz;
     for (let y = 0; y < HEIGHT; y++) {
       const b = getBlock(x, y, z);
-      if (!isSolid(b)) continue;
+      if (!isSolid(b) || TRANSPARENT_BLOCKS.has(b)) continue; // glass has its own pass
       const def = BLOCKS[b];
       const jitter = 0.94 + hash3(x, y, z) * 0.1;
       for (const { dir, corners, shade } of FACES) {
-        if (isSolid(getBlock(x + dir[0], y + dir[1], z + dir[2]))) continue;
+        // Only cull a face when the neighbour is opaque. A face against glass
+        // or air stays, so you can see the block through the glass.
+        if (isOpaque(getBlock(x + dir[0], y + dir[1], z + dir[2]))) continue;
         let tint = null;
         if (b === GRASS && dir[1] > 0) tint = grassTint(x, z);
         else if (b === LEAVES) tint = leafTint(x, z);
@@ -586,6 +646,42 @@ function buildWater(cx, cz) {
   return g;
 }
 
+function buildGlass(cx, cz) {
+  // Translucent blocks (glass). Unlike solids, glass keeps every face except
+  // those shared with an adjacent glass block — so a wall of glass reads as a
+  // continuous pane, but each pane still shows against stone/air/water.
+  const positions = [], normals = [], colors = [], uvs = [], indices = [];
+  for (let lx = 0; lx < CHUNK; lx++) for (let lz = 0; lz < CHUNK; lz++) {
+    const x = cx * CHUNK + lx, z = cz * CHUNK + lz;
+    for (let y = 0; y < HEIGHT; y++) {
+      const b = getBlock(x, y, z);
+      if (!TRANSPARENT_BLOCKS.has(b)) continue;
+      const def = BLOCKS[b];
+      const jitter = 0.97 + hash3(x, y, z) * 0.06;
+      for (const { dir, corners, shade } of FACES) {
+        const nb = getBlock(x + dir[0], y + dir[1], z + dir[2]);
+        if (nb === b) continue; // merge with neighbouring glass
+        const base = positions.length / 3;
+        const t = dir[1] > 0 ? def.top : dir[1] < 0 ? def.bottom : def.side;
+        const [u0, u1] = tileUV(t);
+        for (const c of corners) {
+          positions.push(x + c[0], y + c[1], z + c[2]);
+          normals.push(...dir);
+          const lum = shade * jitter;
+          colors.push(lum, lum, lum);
+          let uu, vv;
+          if (dir[1] !== 0) { uu = c[0]; vv = c[2]; }
+          else if (dir[0] !== 0) { uu = c[2]; vv = c[1]; }
+          else { uu = c[0]; vv = c[1]; }
+          uvs.push(u0 + (u1 - u0) * uu, V0 + (V1 - V0) * vv);
+        }
+        indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      }
+    }
+  }
+  return makeGeometry(positions, normals, colors, uvs, indices);
+}
+
 function buildCross(cx, cz) {
   const positions = [], normals = [], colors = [], uvs = [], indices = [];
   for (let lx = 0; lx < CHUNK; lx++) for (let lz = 0; lz < CHUNK; lz++) {
@@ -634,13 +730,15 @@ function rebuildChunk(cx, cz) {
   if (old) for (const m of Object.values(old)) {
     if (m) { scene.remove(m); m.geometry.dispose(); }
   }
-  const entry = { solid: null, water: null, cross: null };
+  const entry = { solid: null, water: null, cross: null, glass: null };
   const sg = buildSolid(cx, cz);
   if (sg) {
     entry.solid = new THREE.Mesh(sg, solidMat);
     entry.solid.castShadow = entry.solid.receiveShadow = true;
     scene.add(entry.solid);
   }
+  const gg = buildGlass(cx, cz);
+  if (gg) { entry.glass = new THREE.Mesh(gg, glassMat); scene.add(entry.glass); }
   const wg = buildWater(cx, cz);
   if (wg) { entry.water = new THREE.Mesh(wg, waterMat); scene.add(entry.water); }
   const xg = buildCross(cx, cz);

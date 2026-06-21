@@ -1,0 +1,16 @@
+{
+  "name": "mc-demo-agent",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Headless agent client for the voxel multiplayer demo — observe, plan, build.",
+  "main": "main.js",
+  "scripts": {
+    "start": "node main.js",
+    "demo": "node main.js --room sandbox"
+  },
+  "dependencies": {
+    "openai": "^4.77.0",
+    "ws": "^8.21.0"
+  }
+}
