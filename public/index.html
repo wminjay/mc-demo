@@ -47,6 +47,27 @@
     opacity: 0; transition: opacity 0.4s; z-index: 10; pointer-events: none;
     white-space: nowrap;
   }
+  #chatLog {
+    position: fixed; left: 12px; bottom: 12px; width: min(46vw, 520px);
+    max-height: 38vh; overflow: hidden; z-index: 12; pointer-events: none;
+    display: flex; flex-direction: column-reverse; gap: 2px;
+  }
+  #chatLog .line {
+    color: #f4f4f4; font: 13px/1.35 monospace; text-shadow: 0 0 3px #000, 0 0 3px #000;
+    background: rgba(0,0,0,0.35); padding: 2px 6px; border-radius: 3px;
+    opacity: 1; transition: opacity 0.5s; word-break: break-word;
+  }
+  #chatLog .line.fade { opacity: 0.55; }
+  #chatLog .line .who { color: #7fd0ff; }
+  #chatLog .line.me .who { color: #bfa3ff; }
+  #chatLog .line.bot .who { color: #ffd479; }
+  #chatInput {
+    position: fixed; left: 12px; bottom: 12px; width: min(46vw, 520px);
+    z-index: 13; display: none;
+    background: rgba(20,24,30,0.92); border: 2px solid #5a8ec2; border-radius: 4px;
+    color: #fff; font: 14px monospace; padding: 6px 8px; outline: none;
+  }
+  #chatInput::placeholder { color: #889; }
   #invPanel {
     position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
     background: rgba(20, 24, 30, 0.92); border: 3px solid #777; border-radius: 8px;
@@ -84,6 +105,8 @@
 <div id="info"></div>
 <div id="inv">🐟 × 0</div>
 <div id="toast"></div>
+<div id="chatLog"></div>
+<input id="chatInput" maxlength="256" placeholder="聊天… (@Architect 让 AI 帮你造东西)  Enter 发送 / Esc 取消" autocomplete="off">
 <div id="invPanel" class="hidden">
   <h2>Inventory</h2><div id="invRows"></div>
   <h2>Crafting</h2><div id="craftRows"></div>
@@ -770,7 +793,44 @@ const player = {
 };
 
 const keys = {};
+let chatOpen = false;
+const chatInputEl = document.getElementById('chatInput');
+const chatLogEl = document.getElementById('chatLog');
+
+// Open the chat input: release the pointer so the text field can take focus,
+// show the field, and clear the movement keys so the avatar doesn't drift.
+function openChat() {
+  if (chatOpen) return;
+  chatOpen = true;
+  document.exitPointerLock();
+  chatInputEl.style.display = 'block';
+  chatInputEl.value = '';
+  chatInputEl.focus();
+  for (const k in keys) keys[k] = false; // stop any in-flight movement
+}
+// Close the chat: hide the field and re-capture the pointer for play.
+// `send` decides whether the typed text is sent.
+function closeChat(send) {
+  if (!chatOpen) return;
+  chatOpen = false;
+  const text = chatInputEl.value.trim();
+  chatInputEl.style.display = 'none';
+  chatInputEl.blur();
+  if (send && text) netSendChat(text);
+  try { renderer.domElement.requestPointerLock()?.catch?.(() => {}); } catch { /* not allowed yet */ }
+}
+
 addEventListener('keydown', (e) => {
+  // Enter toggles chat. When chat is open, movement/hotbar keys are ignored
+  // so typing "wasd" doesn't walk the avatar around.
+  if (e.code === 'Enter') {
+    if (!chatOpen && netState === 'online') { openChat(); return; }
+    if (chatOpen) { closeChat(true); return; }
+  }
+  if (chatOpen) {
+    if (e.code === 'Escape') { closeChat(false); }
+    return; // swallow all other keys while typing
+  }
   keys[e.code] = true;
   if (e.code === 'KeyE') {
     const panel = document.getElementById('invPanel');
@@ -1584,6 +1644,8 @@ function handleNet(m) {
     if (r) { r.target.set(m.x, m.y, m.z); r.tyaw = m.yaw; r.tpitch = m.pitch; }
   } else if (m.t === 'block') {
     applyEdits([[m.x, m.y, m.z, m.b]]);
+  } else if (m.t === 'chat') {
+    appendChat(m.name, m.text, { me: m.id === myId });
   }
 }
 
@@ -1617,6 +1679,31 @@ function netConnect() {
 function netSendBlock(x, y, z, b) {
   if (netState === 'online' && socket?.readyState === 1)
     socket.send(JSON.stringify({ t: 'block', x, y, z, b }));
+}
+
+// Send a chat line. The server tags it with our id+name and relays to the room.
+function netSendChat(text) {
+  if (netState === 'online' && socket?.readyState === 1)
+    socket.send(JSON.stringify({ t: 'chat', text }));
+}
+
+// Render an incoming chat line at the bottom-left. `me` styles our own lines;
+// lines fade after a while so the log doesn't permanently obscure the view.
+function appendChat(name, text, { me = false } = {}) {
+  // Heuristic: names containing common bot markers render in the bot style.
+  const bot = /architect|builder|bot|ai/i.test(name);
+  const line = document.createElement('div');
+  line.className = 'line' + (me ? ' me' : bot ? ' bot' : '');
+  line.innerHTML = `<span class="who">${escapeHtml(name)}:</span> ${escapeHtml(text)}`;
+  chatLogEl.appendChild(line);
+  // Keep only the last N lines so the log doesn't grow unbounded.
+  while (chatLogEl.children.length > 8) chatLogEl.removeChild(chatLogEl.firstChild);
+  // Fade older lines after a short delay.
+  setTimeout(() => line.classList.add('fade'), 6000);
+}
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 let posTimer = 0;

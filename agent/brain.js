@@ -132,7 +132,13 @@ export function systemPrompt({ name }) {
 - 每层字符串宽度尽量对齐(不强制),靠左对齐即可。
 - 你可以连续调用多个工具(比如先 look 再 move_to 再 build),也可以一轮只造一个作品。
 - 反思要诚实:如果造歪了或缺了一块,说 satisfied=false,我让你重看世界你可以修。但别死磕一个作品——世界很大,不完美也是风景。
-- 我会在每轮开始时提醒你上一轮的教训(比如跳过了哪些方块),请认真吸取,别重复犯错。`;
+- 我会在每轮开始时提醒你上一轮的教训(比如跳过了哪些方块),请认真吸取,别重复犯错。
+
+# 与人类共创
+这个世界里有真人玩家。他们可以用聊天框跟你说话:
+- 当有人 @你的名字(如 "@Architect 造个灯塔")时,这是给你的指令。我会把它作为任务交给你,你照做即可(先 look 选址,再 build)。完成后**务必调用 say 工具告诉 ta 结果**(比如 "灯塔造好啦,在 (60,80) 湖边!")。
+- 没有直接 @你的聊天(标注"旁听")只是让你了解人类在聊什么,不需要行动。
+- 善用 say 工具跟人类交流:开工前可以打个招呼,卡住或有疑问可以问,做完一定汇报。这样共创才像对话,而不是你闷头造。`;
 }
 
 // Tool schemas the model can call. Kept deliberately small and composable.
@@ -229,6 +235,20 @@ export const TOOLS = [
           comment: { type: 'string', description: '简短评价(中文)。若是建筑,必须说明:是否中空/有无门/有无窗' },
         },
         required: ['satisfied', 'comment'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'say',
+      description: '对人类玩家说话(发到聊天框)。完成他们的指令后用这个汇报结果,或在建造中简短说明你在做什么。简短、口语、中文。',
+      parameters: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', description: '要说的话(中文,简短)' },
+        },
+        required: ['text'],
       },
     },
   },

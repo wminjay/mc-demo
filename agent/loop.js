@@ -56,9 +56,43 @@ export async function runBrainLoop({ client, world, builder, name, goal, once })
   }
   messages.push({ role: 'user', content: seedLines.join('\n') });
 
+  // --- Human co-creation: listen for chat ---
+  // @mentions are commands: the agent acks immediately ("收到") and queues
+  // them to run after the current build finishes. Non-@ chat is still recorded
+  // into context so the agent knows what humans are talking about, but it
+  // doesn't act on it. This keeps the agent responsive without interrupting
+  // a long build mid-stream.
+  const pendingInstructions = [];
+  client.on('chat', (m) => {
+    const text = String(m.text || '');
+    const mention = text.includes('@' + name) || /\b@ai\b/i.test(text) || /@\S*bot\b/i.test(text);
+    if (mention) {
+      // Strip the @name to get the actual instruction.
+      const instr = text.replace(new RegExp('@' + name + '\\b', 'g'), '')
+                        .replace(/\b@ai\b/gi, '').replace(/@\S*bot\b/gi, '').trim();
+      console.log(`  💬 @提及 from ${m.name}: ${instr}`);
+      // Ack immediately so the human isn't left waiting.
+      client.send({ t: 'chat', text: `收到! "${instr || '(空指令)'}" 我先把手上这个造完就来。` });
+      pendingInstructions.push({ who: m.name, text: instr });
+    } else {
+      console.log(`  💬 (旁听) ${m.name}: ${text}`);
+      // Record as side-channel context — the agent sees it but won't act.
+      messages.push({ role: 'user', content: `(旁听,无需行动)玩家 ${m.name} 说: ${text}` });
+    }
+  });
+
   for (;;) {
     creation++;
     console.log(`\n${'═'.repeat(60)}\n🎨 创作第 ${creation} 轮\n${'═'.repeat(60)}`);
+
+    // If a queued human instruction is waiting, promote it to this round's
+    // goal — the agent works on it instead of free-creating.
+    if (pendingInstructions.length) {
+      const next = pendingInstructions.shift();
+      const instrText = next.text || '随便造点东西';
+      console.log(`  🎯 执行排队指令(${next.who}): ${instrText}`);
+      messages.push({ role: 'user', content: `玩家 ${next.who} 让你: ${instrText}。现在去执行(先 look 选址,再 build)。完成后用 say 工具告诉 ta 结果。` });
+    }
 
     // Carry the previous round's lessons into this one so the agent doesn't
     // repeat the same mistakes (e.g. using block names that don't exist).
@@ -266,6 +300,15 @@ export async function runTool(tc, { client, world, builder }) {
         summary: `reflect ${satisfied ? '✓' : '✗'}`,
         reflection: { satisfied, comment },
       };
+    }
+    case 'say': {
+      // Let the LLM talk back to humans in chat — report progress, ask
+      // questions, announce completion. This is what makes co-creation feel
+      // like a conversation rather than silent building.
+      const text = String(args.text || '').slice(0, 256).trim();
+      if (text) client.send({ t: 'chat', text });
+      console.log(`  💬 say: ${text}`);
+      return { content: `已发送到聊天: "${text}"`, summary: `say` };
     }
     default:
       return { content: `未知工具: ${name}`, summary: `unknown ${name}` };

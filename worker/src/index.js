@@ -7,6 +7,7 @@
 //     { t:'join',  name, x,y,z,yaw,pitch }
 //     { t:'pos',   x,y,z,yaw,pitch }
 //     { t:'block', x,y,z,b }            // b = block id, 0 = air (break)
+//     { t:'chat',  text }               // chat message (broadcast to room)
 //
 //   server -> client
 //     { t:'init',  id, players:[{id,name,x,y,z,yaw,pitch}], edits:[[x,y,z,b],...] }
@@ -14,6 +15,7 @@
 //     { t:'pleave', id }
 //     { t:'pos',   id, x,y,z,yaw,pitch }
 //     { t:'block', x,y,z,b }
+//     { t:'chat',  id, name, text }
 //
 // The world itself is procedurally generated client-side from a fixed seed, so the
 // room only has to store the diff (player block edits), which it persists in
@@ -203,6 +205,12 @@ export class GameRoom {
       else this.edits.set(key, b);
       this.ctx.storage.put('edits', Object.fromEntries(this.edits));
       this.broadcast({ t: 'block', x, y, z, b }, ws);
+    } else if (m.t === 'chat') {
+      // Chat line: relay to the whole room (sender excluded, like other
+      // broadcasts). Cap length to keep things sane. att carries id+name.
+      const text = String(m.text || '').slice(0, 256).trim();
+      if (!text) return;
+      this.broadcast({ t: 'chat', id: att.id, name: att.name, text }, ws);
     }
   }
 
